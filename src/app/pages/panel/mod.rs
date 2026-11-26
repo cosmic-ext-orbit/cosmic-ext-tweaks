@@ -6,6 +6,7 @@ use cosmic::{
 use cosmic_panel_config::{AutoHideBehavior, CosmicPanelConfig};
 use serde::{Deserialize, Serialize};
 
+use crate::app::core::config::{load_panel_config, padding_override, panel_border_radius};
 use crate::app::core::reset::reset_cosmic_config;
 use crate::icon;
 
@@ -23,6 +24,7 @@ pub struct Panel {
     pub spacing: u32,
     pub border_radius: u32,
     pub show_panel: bool,
+    pub border_width: f32,
     pub cosmic_panel_config: CosmicPanel,
     pub cosmic_panel_config_helper: Option<Config>,
     pub cosmic_panel_button_config: CosmicPanelButtonConfig,
@@ -49,10 +51,9 @@ pub struct CosmicPanel {
 impl Default for Panel {
     fn default() -> Self {
         let panel_helper = CosmicPanelConfig::cosmic_config("Panel").ok();
-        let panel_config = panel_helper.as_ref().and_then(|config_helper| {
-            let panel_config = CosmicPanelConfig::get_entry(config_helper).ok()?;
-            (panel_config.name == "Panel").then_some(panel_config)
-        });
+        let panel_config = panel_helper
+            .as_ref()
+            .and_then(|helper| load_panel_config(helper, "Panel"));
         let (cosmic_panel_config_helper, cosmic_panel_config) =
             match cosmic_config::Config::new("com.system76.CosmicPanel", 1) {
                 Ok(config_handler) => {
@@ -96,8 +97,8 @@ impl Default for Panel {
             };
 
         let padding = panel_config
-            .clone()
-            .map(|config| config.padding)
+            .as_ref()
+            .and_then(|config| config.padding_override)
             .unwrap_or(0);
         let margin = panel_config
             .clone()
@@ -107,15 +108,16 @@ impl Default for Panel {
             .clone()
             .map(|config| config.spacing)
             .unwrap_or(0);
-        let border_radius = panel_config
-            .clone()
-            .map(|config| config.border_radius)
-            .unwrap_or(0);
+        let border_radius = panel_config.as_ref().map(panel_border_radius).unwrap_or(0);
         let panel_size = panel_config
             .clone()
             .map(|config| config.size)
             .unwrap_or(cosmic_panel_config::PanelSize::M);
         let show_panel = cosmic_panel_config.entries.iter().any(|e| e == "Panel");
+        let border_width = panel_config
+            .clone()
+            .map(|config| config.border_width)
+            .unwrap_or(0.0);
         let force_icons = cosmic_panel_button_config
             .configs
             .iter()
@@ -139,6 +141,7 @@ impl Default for Panel {
             spacing,
             border_radius,
             show_panel,
+            border_width,
             cosmic_panel_config,
             cosmic_panel_config_helper,
             cosmic_panel_button_config,
@@ -157,6 +160,7 @@ pub enum Message {
     SetSpacing(u32),
     SetBorder(u32),
     ShowPanel(bool),
+    BorderWidth(f32),
     ForceIcons(bool),
     SetPanelSize(i32),
     SetWaitTime(u32),
@@ -246,6 +250,25 @@ impl Panel {
                                     Message::SetBorder,
                                 ))
                                 .push(widget::text::text(format!("{} px", self.border_radius)))
+                                .spacing(spacing.space_xxs),
+                        ),
+                )
+                .add(
+                    widget::settings::item::builder(fl!("border-width"))
+                        .description(fl!("border-width-description"))
+                        .icon(icon!("resize-mode-symbolic", 18))
+                        .control(
+                            widget::row(vec![])
+                                .push(
+                                    widget::slider(
+                                        0.0..=3.0,
+                                        self.border_width,
+                                        Message::BorderWidth,
+                                    )
+                                    .breakpoints(&[0.2, 0.5, 1.0, 2.0])
+                                    .step(0.1f32),
+                                )
+                                .push(widget::text(format!("{:.1} px", self.border_width)))
                                 .spacing(spacing.space_xxs),
                         ),
                 )
@@ -340,7 +363,8 @@ impl Panel {
         match message {
             Message::SetPadding(padding) => {
                 self.padding = padding;
-                let update = panel_config.set_padding(panel_helper, self.padding);
+                let update =
+                    panel_config.set_padding_override(panel_helper, padding_override(self.padding));
                 if let Err(err) = update {
                     log::error!("Error updating panel padding: {}", err);
                 }
@@ -361,9 +385,17 @@ impl Panel {
             }
             Message::SetBorder(border_radius) => {
                 self.border_radius = border_radius;
-                let update = panel_config.set_border_radius(panel_helper, self.border_radius);
+                let update =
+                    panel_config.set_border_radius_override(panel_helper, Some(self.border_radius));
                 if let Err(err) = update {
                     log::error!("Error updating panel border: {}", err);
+                }
+            }
+            Message::BorderWidth(border_width) => {
+                self.border_width = border_width;
+                let update = panel_config.set_border_width(panel_helper, self.border_width);
+                if let Err(err) = update {
+                    log::error!("Error updating panel border width: {}", err);
                 }
             }
             Message::ForceIcons(force) => {

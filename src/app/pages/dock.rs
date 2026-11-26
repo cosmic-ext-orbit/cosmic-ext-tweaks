@@ -1,10 +1,7 @@
-use cosmic::{
-    Element, Task,
-    cosmic_config::{Config, CosmicConfigEntry},
-    widget,
-};
+use cosmic::{Element, Task, cosmic_config::Config, widget};
 use cosmic_panel_config::{AutoHideBehavior, CosmicPanelConfig};
 
+use crate::app::core::config::{load_panel_config, padding_override, panel_border_radius};
 use crate::app::core::reset::reset_cosmic_config;
 use crate::icon;
 
@@ -16,29 +13,30 @@ pub struct Dock {
     pub margin: u16,
     pub spacing: u32,
     pub border_radius: u32,
+    pub border_width: f32,
     autohide_behavior: AutoHideBehavior,
 }
 
 impl Default for Dock {
     fn default() -> Self {
         let dock_helper = CosmicPanelConfig::cosmic_config("Dock").ok();
-        let dock_config = dock_helper.as_ref().and_then(|config_helper| {
-            let panel_config = CosmicPanelConfig::get_entry(config_helper).ok()?;
-            (panel_config.name == "Dock").then_some(panel_config)
-        });
+        let dock_config = dock_helper
+            .as_ref()
+            .and_then(|helper| load_panel_config(helper, "Dock"));
         let padding = dock_config
-            .clone()
-            .map(|config| config.padding)
+            .as_ref()
+            .and_then(|config| config.padding_override)
             .unwrap_or(0);
         let margin = dock_config.clone().map(|config| config.margin).unwrap_or(0);
         let spacing = dock_config
             .clone()
             .map(|config| config.spacing)
             .unwrap_or(0);
-        let border_radius = dock_config
+        let border_radius = dock_config.as_ref().map(panel_border_radius).unwrap_or(0);
+        let border_width = dock_config
             .clone()
-            .map(|config| config.border_radius)
-            .unwrap_or(0);
+            .map(|config| config.border_width)
+            .unwrap_or(0.0);
         let autohide = dock_config
             .clone()
             .map(|config| config.autohide_behavior)
@@ -50,6 +48,7 @@ impl Default for Dock {
             margin,
             spacing,
             border_radius,
+            border_width,
             autohide_behavior: autohide,
         }
     }
@@ -64,6 +63,7 @@ pub enum Message {
     SetWaitTime(u32),
     SetTransitionTime(u32),
     SetHandleSize(u32),
+    BorderWidth(f32),
     Reset,
 }
 
@@ -118,6 +118,25 @@ impl Dock {
                                     Message::SetBorder,
                                 ))
                                 .push(widget::text::text(format!("{} px", self.border_radius)))
+                                .spacing(spacing.space_xxs),
+                        ),
+                )
+                .add(
+                    widget::settings::item::builder(fl!("border-width"))
+                        .description(fl!("border-width-description"))
+                        .icon(icon!("resize-mode-symbolic", 18))
+                        .control(
+                            widget::row(vec![])
+                                .push(
+                                    widget::slider(
+                                        0.0..=3.0,
+                                        self.border_width,
+                                        Message::BorderWidth,
+                                    )
+                                    .breakpoints(&[0.2, 0.5, 1.0, 2.0])
+                                    .step(0.1f32),
+                                )
+                                .push(widget::text(format!("{:.1} px", self.border_width)))
                                 .spacing(spacing.space_xxs),
                         ),
                 )
@@ -206,7 +225,8 @@ impl Dock {
         match message {
             Message::SetPadding(padding) => {
                 self.padding = padding;
-                let update = dock_config.set_padding(dock_helper, self.padding);
+                let update =
+                    dock_config.set_padding_override(dock_helper, padding_override(self.padding));
                 if let Err(err) = update {
                     log::error!("Error updating dock padding: {}", err);
                 }
@@ -227,9 +247,17 @@ impl Dock {
             }
             Message::SetBorder(border_radius) => {
                 self.border_radius = border_radius;
-                let update = dock_config.set_border_radius(dock_helper, self.border_radius);
+                let update =
+                    dock_config.set_border_radius_override(dock_helper, Some(self.border_radius));
                 if let Err(err) = update {
                     log::error!("Error updating panel border: {}", err);
+                }
+            }
+            Message::BorderWidth(border_width) => {
+                self.border_width = border_width;
+                let update = dock_config.set_border_width(dock_helper, self.border_width);
+                if let Err(err) = update {
+                    log::error!("Error updating panel border width: {}", err);
                 }
             }
             Message::SetWaitTime(wait_time) => {
